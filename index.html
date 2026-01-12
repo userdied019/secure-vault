@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Secure Personal Vault</title>
+
+<style>
+:root{
+--bg-dark:radial-gradient(circle at top,#0f2027,#203a43,#000);
+--bg-light:linear-gradient(135deg,#e0f7fa,#fff);
+--card-dark:rgba(255,255,255,.1);
+--card-light:rgba(0,0,0,.06);
+--text-dark:#fff;
+--text-light:#000;
+--accent:#00fff0;
+}
+*{box-sizing:border-box}
+body{
+margin:0;min-height:100vh;font-family:system-ui,Arial;
+display:flex;align-items:center;justify-content:center;
+background:var(--bg-dark);color:var(--text-dark);padding:15px
+}
+body.light{background:var(--bg-light);color:var(--text-light)}
+.container{
+width:100%;max-width:480px;padding:22px;border-radius:18px;
+background:var(--card-dark);backdrop-filter:blur(14px);
+box-shadow:0 0 30px rgba(0,255,255,.3)
+}
+h2,h3{text-align:center;color:var(--accent)}
+input{
+width:100%;margin-top:8px;padding:11px;border-radius:8px;
+background:transparent;border:1px solid var(--accent);color:inherit
+}
+button{
+width:100%;margin-top:8px;padding:11px;border:none;
+border-radius:10px;
+background:linear-gradient(135deg,#00fff0,#00c3ff);
+font-weight:bold;cursor:pointer
+}
+button.small{font-size:12px;padding:6px}
+button.danger{background:#ff4b2b;color:#fff}
+.hidden{display:none}
+.file{
+margin-top:10px;padding:10px;border-radius:8px;
+background:rgba(0,255,255,.15);font-size:14px
+}
+.file img{max-width:100%;border-radius:6px;margin-top:6px}
+.row{display:flex;gap:6px;margin-top:6px}
+.counter{text-align:center;font-size:13px;margin-top:6px}
+#themeToggle{
+position:fixed;top:15px;right:15px;cursor:pointer;font-size:20px
+}
+</style>
+</head>
+
+<body>
+
+<div id="themeToggle" onclick="toggleTheme()">🌙</div>
+
+<!-- AUTH -->
+<div class="container" id="authBox">
+<h2>Secure Vault Login</h2>
+<input id="email" placeholder="Email">
+<input id="password" type="password" placeholder="Password">
+<button onclick="login()">Login</button>
+<button onclick="register()">Register</button>
+</div>
+
+<!-- VAULT -->
+<div class="container hidden" id="vaultBox">
+<h2>Your Private Vault</h2>
+
+<input type="file" id="fileInput" onchange="addDraft()">
+<input id="fileTitle" placeholder="Optional file title">
+
+<h3>Draft Files</h3>
+<div id="drafts"></div>
+
+<input id="searchInput" placeholder="Search saved files..." oninput="loadFiles()">
+
+<div class="counter" id="fileCounter"></div>
+<div class="counter" id="storageCounter"></div>
+
+<h3>Saved Files</h3>
+<div id="files"></div>
+
+<button class="danger" onclick="deleteAccount()">Delete Account</button>
+<button onclick="logout()">Logout</button>
+</div>
+
+<script>
+const MAX_FILES=10;
+let draftsArr=[];
+let db;
+
+/* THEME */
+function toggleTheme(){document.body.classList.toggle("light")}
+
+/* AUTH */
+if(localStorage.getItem("loggedInUser"))showVault();
+function register(){
+if(!email.value||!password.value)return alert("Fill all fields");
+if(localStorage.getItem(email.value))return alert("User exists");
+localStorage.setItem(email.value,JSON.stringify({password:password.value}));
+alert("Registered");
+}
+function login(){
+const u=localStorage.getItem(email.value);
+if(!u||JSON.parse(u).password!==password.value)
+return alert("Invalid credentials");
+localStorage.setItem("loggedInUser",email.value);
+showVault();
+}
+function showVault(){
+authBox.classList.add("hidden");
+vaultBox.classList.remove("hidden");
+loadFiles();
+}
+
+/* DB */
+const req=indexedDB.open("VaultDB",1);
+req.onupgradeneeded=e=>{
+db=e.target.result;
+db.createObjectStore("files",{keyPath:"id",autoIncrement:true});
+};
+req.onsuccess=e=>db=e.target.result;
+
+/* DRAFTS */
+function addDraft(){
+const f=fileInput.files[0];
+if(!f)return;
+draftsArr.push({file:f,name:fileTitle.value||f.name});
+fileInput.value="";fileTitle.value="";
+renderDrafts();
+}
+function renderDrafts(){
+drafts.innerHTML="";
+draftsArr.forEach((d,i)=>{
+drafts.innerHTML+=`
+<div class="file">
+<strong>${d.name}</strong>
+<div class="row">
+<button class="small" onclick="saveDraft(${i})">Save</button>
+<button class="small danger" onclick="removeDraft(${i})">Discard</button>
+</div>
+</div>`;
+});
+}
+function saveDraft(i){
+countFiles(c=>{
+if(c>=MAX_FILES)return alert("File limit reached");
+const d=draftsArr[i];
+db.transaction("files","readwrite").objectStore("files").add({
+user:localStorage.getItem("loggedInUser"),
+name:d.name,type:d.file.type,data:d.file
+});
+draftsArr.splice(i,1);
+renderDrafts();
+loadFiles();
+});
+}
+function removeDraft(i){draftsArr.splice(i,1);renderDrafts();}
+
+/* LOAD FILES */
+function loadFiles(){
+files.innerHTML="";
+let count=0,total=0;
+const q=searchInput.value.toLowerCase();
+db.transaction("files").objectStore("files").openCursor().onsuccess=e=>{
+const c=e.target.result;
+if(c){
+if(c.value.user===localStorage.getItem("loggedInUser")){
+if(c.value.name.toLowerCase().includes(q)){
+count++;total+=c.value.data.size;
+let div=document.createElement("div");
+div.className="file";
+div.innerHTML=`<strong>${c.value.name}</strong>`;
+if(c.value.type.startsWith("image")){
+let img=document.createElement("img");
+img.src=URL.createObjectURL(c.value.data);
+div.appendChild(img);
+}
+let del=document.createElement("button");
+del.className="small danger";
+del.textContent="Delete";
+del.onclick=()=>deleteFile(c.key);
+div.appendChild(del);
+files.appendChild(div);
+}}
+c.continue();
+}else{
+fileCounter.textContent=`Files: ${count} / ${MAX_FILES}`;
+storageCounter.textContent=`Storage used: ${(total/1024/1024).toFixed(2)} MB`;
+}}
+}
+
+/* HELPERS */
+function countFiles(cb){
+let c=0;
+db.transaction("files").objectStore("files").openCursor().onsuccess=e=>{
+const r=e.target.result;
+if(r){if(r.value.user===localStorage.getItem("loggedInUser"))c++;r.continue();}
+else cb(c);
+};
+}
+function deleteFile(id){
+if(!confirm("Delete file?"))return;
+db.transaction("files","readwrite").objectStore("files").delete(id);
+loadFiles();
+}
+
+/* DELETE ACCOUNT */
+function deleteAccount(){
+if(!confirm("This will delete your account and all files. Continue?"))return;
+const user=localStorage.getItem("loggedInUser");
+db.transaction("files","readwrite").objectStore("files").openCursor().onsuccess=e=>{
+const c=e.target.result;
+if(c){
+if(c.value.user===user)db.transaction("files","readwrite").objectStore("files").delete(c.key);
+c.continue();
+}else{
+localStorage.removeItem(user);
+localStorage.removeItem("loggedInUser");
+alert("Account deleted");
+location.reload();
+}};
+}
+
+/* LOGOUT */
+function logout(){
+localStorage.removeItem("loggedInUser");
+location.reload();
+}
+</script>
+
+</body>
+</html>
